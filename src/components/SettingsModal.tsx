@@ -83,7 +83,7 @@ export const SettingsModal: React.FC = () => {
   const [importMsg, setImportMsg] = useState<{ ok: boolean; msg: string } | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
-  // Sync drafts whenever modal opens or user/workspace changes
+  // Sync drafts only when modal opens (not when saving updates currentUser, so toast stays visible)
   useEffect(() => {
     if (!settingsModalOpen) return;
     setTab(settingsInitialTab);
@@ -98,7 +98,8 @@ export const SettingsModal: React.FC = () => {
     setPwdMsg(null);
     setTestResult(null);
     setSavedToast('');
-  }, [settingsModalOpen, settingsInitialTab, currentUser, workspace.aiConfig, workspace.settings.dailyGoal]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settingsModalOpen, settingsInitialTab]);
 
   if (!settingsModalOpen) return null;
 
