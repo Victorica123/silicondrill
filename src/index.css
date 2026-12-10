@@ -1,0 +1,86 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  html {
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Inter", system-ui, -apple-system, sans-serif;
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(161, 161, 170, 0.35);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(113, 113, 122, 0.55);
+}
+
+/* Text highlight marks */
+.hl-yellow {
+  background: rgba(253, 224, 71, 0.38);
+  border-bottom: 1.5px solid rgba(202, 138, 4, 0.7);
+  border-radius: 2px;
+  padding: 0 2px;
+  cursor: pointer;
+}
+.dark .hl-yellow {
+  background: rgba(250, 204, 21, 0.2);
+  border-bottom-color: rgba(250, 204, 21, 0.7);
+}
+
+.hl-rose {
+  background: rgba(253, 164, 175, 0.34);
+  border-bottom: 1.5px solid rgba(225, 29, 72, 0.7);
+  border-radius: 2px;
+  padding: 0 2px;
+  cursor: pointer;
+}
+.dark .hl-rose {
+  background: rgba(244, 63, 94, 0.22);
+  border-bottom-color: rgba(251, 113, 133, 0.8);
+}
+
+.hl-blue {
+  background: rgba(147, 197, 253, 0.32);
+  border-bottom: 1.5px solid rgba(37, 99, 235, 0.7);
+  border-radius: 2px;
+  padding: 0 2px;
+  cursor: pointer;
+}
+.dark .hl-blue {
+  background: rgba(59, 130, 246, 0.24);
+  border-bottom-color: rgba(96, 165, 250, 0.8);
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm;
+  }
+  body {
+    background: #ffffff !important;
+    color: #18181b !important;
+    font-size: 10pt !important;
+    line-height: 1.55 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-card {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    border: 1px solid #e4e4e7 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    margin-bottom: 10px !important;
+  }
+}
