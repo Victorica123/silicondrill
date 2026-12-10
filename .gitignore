@@ -5,3 +5,5 @@ dist/
 *.tsbuildinfo
 .DS_Store
 deploy_to_server.sh
+__pycache__/
+*.pyc
