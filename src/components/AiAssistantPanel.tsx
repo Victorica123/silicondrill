@@ -36,7 +36,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({ activeQuesti
     clearPendingAiAsk,
     appendChatMessages,
     clearQuestionChat,
-    setSettingsModalOpen,
+    openSettings,
   } = useApp();
 
   const [input, setInput] = useState('');
@@ -196,7 +196,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({ activeQuesti
           <button
             type="button"
             aria-label="配置 API"
-            onClick={() => setSettingsModalOpen(true)}
+            onClick={() => openSettings('ai')}
             className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-blue-600 dark:hover:bg-zinc-800"
           >
             <Settings className="h-3.5 w-3.5" />
@@ -288,7 +288,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({ activeQuesti
         {!hasKey && (
           <button
             type="button"
-            onClick={() => setSettingsModalOpen(true)}
+            onClick={() => openSettings('ai')}
             className="mb-2 flex w-full items-center justify-between rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-700 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-300"
           >
             <span>未填写模型 API Key（仅存本地）</span>

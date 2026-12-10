@@ -2,12 +2,16 @@ import React, { useState } from 'react';
 import {
   BookMarked,
   BookOpen,
+  Cloud,
+  CloudOff,
   Cpu,
   LayoutDashboard,
+  Loader2,
   LogOut,
   Moon,
   Settings,
   Sun,
+  UserCircle2,
   Zap,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
@@ -16,13 +20,13 @@ import type { ActiveTab } from '../types';
 export const Navbar: React.FC = () => {
   const {
     currentUser,
-    accounts,
+    syncStatus,
+    syncNow,
     workspace,
     activeTab,
     setActiveTab,
-    setSettingsModalOpen,
+    openSettings,
     updateSettings,
-    switchAccount,
     logout,
   } = useApp();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -87,10 +91,43 @@ export const Navbar: React.FC = () => {
 
         {/* Right Controls */}
         <div className="flex items-center gap-1.5">
+          {currentUser?.isCloud && (
+            <button
+              type="button"
+              onClick={() => void syncNow()}
+              title={
+                syncStatus === 'error'
+                  ? '同步失败，点击重试'
+                  : syncStatus === 'syncing'
+                  ? '正在同步至云端…'
+                  : '云端已同步（点击立即同步）'
+              }
+              className={`hidden items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition md:inline-flex ${
+                syncStatus === 'error'
+                  ? 'bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-300'
+                  : 'text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200'
+              }`}
+            >
+              {syncStatus === 'syncing' ? (
+                <>
+                  <Loader2 className="h-3 w-3 animate-spin text-blue-500" /> 同步中
+                </>
+              ) : syncStatus === 'error' ? (
+                <>
+                  <CloudOff className="h-3 w-3 text-amber-500" /> 重试同步
+                </>
+              ) : (
+                <>
+                  <Cloud className="h-3 w-3 text-emerald-500" /> 已同步
+                </>
+              )}
+            </button>
+          )}
+
           <button
             type="button"
             aria-label="设置"
-            onClick={() => setSettingsModalOpen(true)}
+            onClick={() => openSettings('ai')}
             className="rounded-lg p-2 text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
           >
             <Settings className="h-4 w-4" />
@@ -124,7 +161,7 @@ export const Navbar: React.FC = () => {
                 >
                   {currentUser.displayName.slice(0, 1).toUpperCase()}
                 </span>
-                <span className="hidden max-w-[68px] truncate sm:inline">
+                <span className="hidden max-w-[80px] truncate sm:inline">
                   {currentUser.displayName}
                 </span>
               </button>
@@ -132,56 +169,54 @@ export const Navbar: React.FC = () => {
               {menuOpen && (
                 <>
                   <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
-                  <div className="absolute right-0 z-50 mt-2 w-52 rounded-xl border border-zinc-200 bg-white p-1.5 shadow-xl dark:border-zinc-800 dark:bg-zinc-900">
+                  <div className="absolute right-0 z-50 mt-2 w-56 rounded-xl border border-zinc-200 bg-white p-1.5 shadow-xl dark:border-zinc-800 dark:bg-zinc-900">
                     <div className="border-b border-zinc-100 px-2.5 py-2 dark:border-zinc-800">
-                      <div className="text-xs font-semibold text-zinc-900 dark:text-white">
-                        {currentUser.displayName}
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-xs font-semibold text-zinc-900 dark:text-white">
+                          {currentUser.displayName}
+                        </span>
+                        <span
+                          className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                            currentUser.isCloud
+                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                              : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400'
+                          }`}
+                        >
+                          {currentUser.isCloud ? '云端账号' : '本地游客'}
+                        </span>
                       </div>
-                      <div className="text-[11px] text-zinc-400">@{currentUser.username} · 本地存储</div>
+                      <div className="mt-0.5 text-[11px] text-zinc-400">
+                        @{currentUser.username}
+                        {currentUser.targetRole ? ` · ${currentUser.targetRole}` : ''}
+                      </div>
                     </div>
-
-                    {accounts.length > 1 && (
-                      <div className="border-b border-zinc-100 py-1 dark:border-zinc-800">
-                        {accounts
-                          .filter((a) => a.id !== currentUser.id)
-                          .map((acc) => (
-                            <button
-                              key={acc.id}
-                              type="button"
-                              onClick={() => {
-                                switchAccount(acc.id);
-                                setMenuOpen(false);
-                              }}
-                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800"
-                            >
-                              <span
-                                className="flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-bold text-white"
-                                style={{ backgroundColor: acc.avatarColor }}
-                              >
-                                {acc.displayName.slice(0, 1).toUpperCase()}
-                              </span>
-                              <span className="truncate">{acc.displayName}</span>
-                            </button>
-                          ))}
-                      </div>
-                    )}
 
                     <div className="pt-1">
                       <button
                         type="button"
                         onClick={() => {
-                          setSettingsModalOpen(true);
+                          openSettings('profile');
                           setMenuOpen(false);
                         }}
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800"
                       >
-                        <Settings className="h-3.5 w-3.5" /> API 与数据备份
+                        <UserCircle2 className="h-3.5 w-3.5" /> 个人资料与账号
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          openSettings('ai');
+                          setMenuOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                      >
+                        <Settings className="h-3.5 w-3.5" /> AI 模型与数据备份
                       </button>
                       <button
                         type="button"
                         onClick={() => {
                           setMenuOpen(false);
-                          logout();
+                          void logout();
                         }}
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
                       >

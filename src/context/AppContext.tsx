@@ -1,4 +1,12 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import rawDataset from '../data/questions.json';
 import type {
   ActiveTab,
@@ -7,21 +15,36 @@ import type {
   HighlightColor,
   Question,
   QuestionDataset,
+  SyncStatus,
   TextHighlight,
   UserAccount,
   UserSettings,
   UserWorkspaceData,
 } from '../types';
 import {
+  cloudChangePassword,
+  cloudFetchMe,
+  cloudLogin,
+  cloudLogout,
+  cloudRegister,
+  cloudSaveWorkspace,
+  cloudUpdateProfile,
+  getCachedCloudUser,
+  getCloudToken,
+  setCachedCloudUser,
+  setCloudToken,
+} from '../utils/cloudApi';
+import {
   applyRating,
   defaultWorkspace,
   ensureGuestAccount,
   getActiveUserId,
   loadAccounts,
+  loadLocalAiKey,
   loadWorkspace,
-  loginLocalAccount,
-  registerLocalAccount,
+  normalizeWorkspace,
   saveAccounts,
+  saveLocalAiKey,
   saveWorkspace,
   setActiveUserId,
   todayStr,
@@ -49,11 +72,24 @@ export interface PendingAiAsk {
   nonce: number;
 }
 
+export type SettingsTab = 'profile' | 'ai' | 'data';
+
+export interface ProfilePatch {
+  displayName?: string;
+  targetRole?: string;
+  bio?: string;
+  avatarColor?: string;
+}
+
 interface AppContextValue {
   dataset: QuestionDataset;
   questionMap: Map<string, Question>;
   accounts: UserAccount[];
   currentUser: UserAccount | null;
+  authLoading: boolean;
+  syncStatus: SyncStatus;
+  lastSyncedAt: string | null;
+  syncNow: () => Promise<boolean>;
   workspace: UserWorkspaceData;
   activeTab: ActiveTab;
   setActiveTab: (tab: ActiveTab) => void;
@@ -70,7 +106,9 @@ interface AppContextValue {
   aiDrawerOpen: boolean;
   setAiDrawerOpen: (v: boolean) => void;
   settingsModalOpen: boolean;
+  settingsInitialTab: SettingsTab;
   setSettingsModalOpen: (v: boolean) => void;
+  openSettings: (tab?: SettingsTab) => void;
   pendingAiAsk: PendingAiAsk | null;
   clearPendingAiAsk: () => void;
   askAi: (questionUid: string, prompt: string, quotedText?: string, autoSend?: boolean) => void;
@@ -79,12 +117,20 @@ interface AppContextValue {
   clearDrillPreset: () => void;
   openInStudy: (uid: string, opts?: { module?: string; groupId?: string; kind?: 'all' | 'mcq' | 'qa' }) => void;
 
-  // Auth actions
+  // Auth & Profile actions
   login: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
-  register: (username: string, password: string, displayName?: string) => Promise<{ ok: boolean; error?: string }>;
+  register: (
+    username: string,
+    password: string,
+    displayName?: string,
+    targetRole?: string,
+    bio?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   loginAsGuest: () => void;
   switchAccount: (accountId: string) => void;
-  logout: () => void;
+  logout: () => Promise<void>;
+  updateProfile: (patch: ProfilePatch) => Promise<{ ok: boolean; error?: string }>;
+  changePassword: (oldPassword: string, newPassword: string) => Promise<{ ok: boolean; error?: string }>;
   updateDisplayName: (name: string) => void;
 
   // Workspace mutations
@@ -92,7 +138,13 @@ interface AppContextValue {
   markStudied: (uid: string) => void;
   toggleStar: (uid: string) => void;
   toggleWrongBook: (uid: string, inWrong: boolean) => void;
-  addHighlight: (uid: string, section: 'title' | 'plain' | 'oral', text: string, color: HighlightColor, note?: string) => TextHighlight;
+  addHighlight: (
+    uid: string,
+    section: 'title' | 'plain' | 'oral',
+    text: string,
+    color: HighlightColor,
+    note?: string
+  ) => TextHighlight;
   updateHighlightNote: (uid: string, hlId: string, note: string) => void;
   removeHighlight: (uid: string, hlId: string) => void;
   savePersonalNote: (uid: string, note: string) => void;
@@ -116,22 +168,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [accounts, setAccounts] = useState<UserAccount[]>(() => loadAccounts());
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(() => {
+    if (getCloudToken()) return getCachedCloudUser();
     const activeId = getActiveUserId();
     if (!activeId) return null;
-    return loadAccounts().find((a) => a.id === activeId) || null;
+    const found = loadAccounts().find((a) => a.id === activeId);
+    return found?.isGuest ? found : null;
   });
+  const [authLoading, setAuthLoading] = useState<boolean>(() => Boolean(getCloudToken()));
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() =>
+    getCloudToken() ? 'idle' : 'local'
+  );
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
   const [workspace, setWorkspace] = useState<UserWorkspaceData>(() => {
+    const cachedUser = getCloudToken() ? getCachedCloudUser() : null;
+    if (cachedUser) {
+      return normalizeWorkspace(loadWorkspace(cachedUser.id), loadLocalAiKey(cachedUser.id));
+    }
     const activeId = getActiveUserId();
-    return activeId ? loadWorkspace(activeId) : defaultWorkspace();
+    return activeId ? normalizeWorkspace(loadWorkspace(activeId), loadLocalAiKey(activeId)) : defaultWorkspace();
   });
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
   const [selectedUid, setSelectedUidState] = useState<string>(() => {
-    const activeId = getActiveUserId();
-    const ws = activeId ? loadWorkspace(activeId) : null;
-    if (ws?.lastQuestionUid && DATASET.questions.some((q) => q.uid === ws.lastQuestionUid)) {
-      return ws.lastQuestionUid;
+    if (workspace.lastQuestionUid && DATASET.questions.some((q) => q.uid === workspace.lastQuestionUid)) {
+      return workspace.lastQuestionUid;
     }
     return DATASET.questions[0]?.uid || '';
   });
@@ -141,8 +202,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [drillActiveUid, setDrillActiveUid] = useState<string | null>(null);
   const [aiDrawerOpen, setAiDrawerOpen] = useState<boolean>(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState<boolean>(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('profile');
   const [pendingAiAsk, setPendingAiAsk] = useState<PendingAiAsk | null>(null);
   const [drillPreset, setDrillPreset] = useState<DrillLaunchPreset | null>(null);
+
+  // Refs for race-free debounced sync & tab-close flush
+  const tokenRef = useRef<string | null>(getCloudToken());
+  const userRef = useRef<UserAccount | null>(currentUser);
+  const workspaceRef = useRef<UserWorkspaceData>(workspace);
+  const dirtyRef = useRef<boolean>(false);
+  const syncTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    userRef.current = currentUser;
+  }, [currentUser]);
+
+  useEffect(() => {
+    workspaceRef.current = workspace;
+  }, [workspace]);
 
   // Sync dark mode class on <html>
   useEffect(() => {
@@ -150,17 +227,152 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     document.documentElement.classList.toggle('dark', isDark);
   }, [workspace.settings.theme]);
 
+  const applyCloudSession = useCallback(
+    (
+      token: string,
+      user: UserAccount,
+      incomingWs: UserWorkspaceData,
+      updatedAt?: string
+    ) => {
+      const cloudUser: UserAccount = { ...user, isCloud: true, isGuest: false };
+      tokenRef.current = token;
+      setCloudToken(token);
+      setCachedCloudUser(cloudUser);
+      setActiveUserId(cloudUser.id);
+      const localKey = loadLocalAiKey(cloudUser.id);
+      const merged = normalizeWorkspace(incomingWs, localKey);
+      saveWorkspace(cloudUser.id, merged);
+      dirtyRef.current = false;
+      userRef.current = cloudUser;
+      workspaceRef.current = merged;
+      setCurrentUser(cloudUser);
+      setWorkspace(merged);
+      setSyncStatus('synced');
+      if (updatedAt) setLastSyncedAt(updatedAt);
+      if (merged.lastQuestionUid && questionMap.has(merged.lastQuestionUid)) {
+        setSelectedUidState(merged.lastQuestionUid);
+      } else {
+        setSelectedUidState(DATASET.questions[0]?.uid || '');
+      }
+    },
+    [questionMap]
+  );
+
+  // Restore cloud session on mount
+  useEffect(() => {
+    const tok = getCloudToken();
+    if (!tok) {
+      setAuthLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setAuthLoading(true);
+    void cloudFetchMe(tok).then((res) => {
+      if (cancelled) return;
+      if (res.ok) {
+        applyCloudSession(tok, res.user, res.workspace, res.updatedAt);
+      } else if (res.status === 401) {
+        tokenRef.current = null;
+        setCloudToken(null);
+        setCachedCloudUser(null);
+        setActiveUserId(null);
+        setCurrentUser(null);
+        setSyncStatus('idle');
+      } else {
+        // Offline / transient network error: keep cached user if present
+        const cached = getCachedCloudUser();
+        if (cached) {
+          setCurrentUser(cached);
+          setSyncStatus('error');
+        }
+      }
+      setAuthLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [applyCloudSession]);
+
+  const flushCloudSync = useCallback(async (keepalive = false): Promise<boolean> => {
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    const tok = tokenRef.current;
+    const usr = userRef.current;
+    if (!tok || !usr?.isCloud) return false;
+    setSyncStatus('syncing');
+    dirtyRef.current = false;
+    const res = await cloudSaveWorkspace(tok, workspaceRef.current, keepalive);
+    if (res.ok) {
+      setSyncStatus('synced');
+      setLastSyncedAt(res.updatedAt);
+      return true;
+    }
+    dirtyRef.current = true;
+    if (res.status === 401) {
+      tokenRef.current = null;
+      setCloudToken(null);
+      setCachedCloudUser(null);
+      setCurrentUser(null);
+      setSyncStatus('idle');
+      return false;
+    }
+    setSyncStatus('error');
+    return false;
+  }, []);
+
+  const scheduleCloudSync = useCallback(() => {
+    if (!tokenRef.current || !userRef.current?.isCloud) return;
+    dirtyRef.current = true;
+    setSyncStatus('syncing');
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+    }
+    syncTimerRef.current = window.setTimeout(() => {
+      syncTimerRef.current = null;
+      void flushCloudSync(false);
+    }, 800);
+  }, [flushCloudSync]);
+
+  // Flush unsaved changes when user closes/hides tab
+  useEffect(() => {
+    const handleFlush = () => {
+      if (dirtyRef.current && tokenRef.current && userRef.current?.isCloud) {
+        void flushCloudSync(true);
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') handleFlush();
+    };
+    window.addEventListener('pagehide', handleFlush);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', handleFlush);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [flushCloudSync]);
+
+  const syncNow = useCallback(async (): Promise<boolean> => {
+    return flushCloudSync(false);
+  }, [flushCloudSync]);
+
   const mutateWorkspace = useCallback(
     (updater: (prev: UserWorkspaceData) => UserWorkspaceData) => {
       setWorkspace((prev) => {
         const next = updater(prev);
-        if (currentUser) {
-          saveWorkspace(currentUser.id, next);
+        workspaceRef.current = next;
+        const usr = userRef.current;
+        if (usr) {
+          saveWorkspace(usr.id, next);
+          if (usr.isCloud && tokenRef.current) {
+            scheduleCloudSync();
+          }
         }
         return next;
       });
     },
-    [currentUser]
+    [scheduleCloudSync]
   );
 
   const setSelectedUid = useCallback(
@@ -171,70 +383,154 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [mutateWorkspace]
   );
 
-  const loadUserSession = useCallback((acc: UserAccount) => {
-    setAccounts(loadAccounts());
-    setCurrentUser(acc);
-    const ws = loadWorkspace(acc.id);
-    setWorkspace(ws);
-    if (ws.lastQuestionUid && questionMap.has(ws.lastQuestionUid)) {
-      setSelectedUidState(ws.lastQuestionUid);
-    } else {
-      setSelectedUidState(DATASET.questions[0]?.uid || '');
-    }
-  }, [questionMap]);
+  const loadLocalGuestSession = useCallback(
+    (acc: UserAccount) => {
+      tokenRef.current = null;
+      setCloudToken(null);
+      setCachedCloudUser(null);
+      setAccounts(loadAccounts());
+      const ws = normalizeWorkspace(loadWorkspace(acc.id), loadLocalAiKey(acc.id));
+      userRef.current = acc;
+      workspaceRef.current = ws;
+      dirtyRef.current = false;
+      setCurrentUser(acc);
+      setWorkspace(ws);
+      setSyncStatus('local');
+      setLastSyncedAt(null);
+      if (ws.lastQuestionUid && questionMap.has(ws.lastQuestionUid)) {
+        setSelectedUidState(ws.lastQuestionUid);
+      } else {
+        setSelectedUidState(DATASET.questions[0]?.uid || '');
+      }
+    },
+    [questionMap]
+  );
 
   const login = useCallback(
     async (username: string, password: string) => {
-      const res = await loginLocalAccount(username, password);
+      const res = await cloudLogin({ username, password });
       if (!res.ok) return { ok: false, error: res.error };
-      loadUserSession(res.account);
+      if (!res.token) return { ok: false, error: '登录凭证异常，请重试' };
+      applyCloudSession(res.token, res.user, res.workspace, res.updatedAt);
       return { ok: true };
     },
-    [loadUserSession]
+    [applyCloudSession]
   );
 
   const register = useCallback(
-    async (username: string, password: string, displayName?: string) => {
-      const res = await registerLocalAccount(username, password, displayName);
+    async (
+      username: string,
+      password: string,
+      displayName?: string,
+      targetRole?: string,
+      bio?: string
+    ) => {
+      const res = await cloudRegister({
+        username,
+        password,
+        displayName,
+        targetRole,
+        bio,
+      });
       if (!res.ok) return { ok: false, error: res.error };
-      loadUserSession(res.account);
+      if (!res.token) return { ok: false, error: '注册凭证异常，请重试' };
+      applyCloudSession(res.token, res.user, res.workspace, res.updatedAt);
       return { ok: true };
     },
-    [loadUserSession]
+    [applyCloudSession]
   );
 
   const loginAsGuest = useCallback(() => {
     const guest = ensureGuestAccount();
-    loadUserSession(guest);
-  }, [loadUserSession]);
+    loadLocalGuestSession(guest);
+  }, [loadLocalGuestSession]);
 
   const switchAccount = useCallback(
     (accountId: string) => {
       const found = loadAccounts().find((a) => a.id === accountId);
       if (!found) return;
       setActiveUserId(found.id);
-      loadUserSession(found);
+      loadLocalGuestSession(found);
     },
-    [loadUserSession]
+    [loadLocalGuestSession]
   );
 
-  const logout = useCallback(() => {
+  const logout = useCallback(async () => {
+    if (dirtyRef.current && tokenRef.current && userRef.current?.isCloud) {
+      await flushCloudSync(false);
+    }
+    const tok = tokenRef.current;
+    if (tok) {
+      void cloudLogout(tok);
+    }
+    tokenRef.current = null;
+    userRef.current = null;
+    dirtyRef.current = false;
+    setCloudToken(null);
+    setCachedCloudUser(null);
     setActiveUserId(null);
     setCurrentUser(null);
-  }, []);
+    setSyncStatus('idle');
+    setLastSyncedAt(null);
+  }, [flushCloudSync]);
+
+  const updateProfile = useCallback(
+    async (patch: ProfilePatch): Promise<{ ok: boolean; error?: string }> => {
+      const usr = userRef.current;
+      if (!usr) return { ok: false, error: '尚未登录' };
+
+      if (usr.isCloud && tokenRef.current) {
+        const res = await cloudUpdateProfile(tokenRef.current, patch);
+        if (!res.ok) return { ok: false, error: res.error };
+        const updatedUser: UserAccount = { ...res.user, isCloud: true, isGuest: false };
+        userRef.current = updatedUser;
+        setCachedCloudUser(updatedUser);
+        setCurrentUser(updatedUser);
+        return { ok: true };
+      }
+
+      // Guest local profile update
+      const nextUser: UserAccount = {
+        ...usr,
+        displayName: patch.displayName?.trim() || usr.displayName,
+        targetRole: patch.targetRole !== undefined ? patch.targetRole.trim() : usr.targetRole,
+        bio: patch.bio !== undefined ? patch.bio.trim() : usr.bio,
+        avatarColor: patch.avatarColor || usr.avatarColor,
+      };
+      const updated = loadAccounts().map((a) => (a.id === usr.id ? nextUser : a));
+      saveAccounts(updated);
+      setAccounts(updated);
+      userRef.current = nextUser;
+      setCurrentUser(nextUser);
+      return { ok: true };
+    },
+    []
+  );
+
+  const changePassword = useCallback(
+    async (oldPassword: string, newPassword: string): Promise<{ ok: boolean; error?: string }> => {
+      if (!tokenRef.current || !userRef.current?.isCloud) {
+        return { ok: false, error: '游客账号不支持修改密码，请先注册云端账号' };
+      }
+      const res = await cloudChangePassword(tokenRef.current, oldPassword, newPassword);
+      if (!res.ok) return { ok: false, error: res.error };
+      return { ok: true };
+    },
+    []
+  );
 
   const updateDisplayName = useCallback(
     (name: string) => {
-      if (!currentUser || !name.trim()) return;
-      const updated = loadAccounts().map((a) =>
-        a.id === currentUser.id ? { ...a, displayName: name.trim() } : a
-      );
-      saveAccounts(updated);
-      setAccounts(updated);
-      setCurrentUser({ ...currentUser, displayName: name.trim() });
+      if (!name.trim()) return;
+      void updateProfile({ displayName: name.trim() });
     },
-    [currentUser]
+    [updateProfile]
   );
+
+  const openSettings = useCallback((tab: SettingsTab = 'profile') => {
+    setSettingsInitialTab(tab);
+    setSettingsModalOpen(true);
+  }, []);
 
   const rateQuestion = useCallback(
     (uid: string, rating: 'wrong' | 'fuzzy' | 'good') => {
@@ -453,6 +749,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateAiConfig = useCallback(
     (cfg: AiConfig) => {
+      if (userRef.current) {
+        saveLocalAiKey(userRef.current.id, cfg.apiKey || '');
+      }
       mutateWorkspace((prev) => ({ ...prev, aiConfig: cfg }));
     },
     [mutateWorkspace]
@@ -473,9 +772,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       exportedAt: new Date().toISOString(),
       app: 'SiliconDrill',
       account: currentUser
-        ? { username: currentUser.username, displayName: currentUser.displayName }
+        ? {
+            username: currentUser.username,
+            displayName: currentUser.displayName,
+            targetRole: currentUser.targetRole || '',
+            bio: currentUser.bio || '',
+          }
         : null,
-      // Exclude API Key by default? Actually keep non-key config and let user re-enter or keep cleanly
       workspace: {
         ...workspace,
         aiConfig: { ...workspace.aiConfig, apiKey: '' },
@@ -492,19 +795,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (!incoming || typeof incoming !== 'object' || !('progress' in incoming)) {
           return { ok: false, error: '备份文件格式不正确，缺少 progress 字段' };
         }
-        mutateWorkspace((prev) => ({
-          ...defaultWorkspace(),
-          ...incoming,
-          // Preserve current API key if backup omitted it
-          aiConfig: {
-            ...prev.aiConfig,
-            ...(incoming.aiConfig || {}),
-            apiKey: incoming.aiConfig?.apiKey || prev.aiConfig.apiKey,
-          },
-        }));
+        mutateWorkspace((prev) =>
+          normalizeWorkspace(incoming, incoming.aiConfig?.apiKey || prev.aiConfig.apiKey)
+        );
         return { ok: true };
       } catch (e) {
-        return { ok: false, error: `JSON 解析失败：${e instanceof Error ? e.message : String(e)}` };
+        return {
+          ok: false,
+          error: `JSON 解析失败：${e instanceof Error ? e.message : String(e)}`,
+        };
       }
     },
     [mutateWorkspace]
@@ -559,6 +858,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         questionMap,
         accounts,
         currentUser,
+        authLoading,
+        syncStatus,
+        lastSyncedAt,
+        syncNow,
         workspace,
         activeTab,
         setActiveTab,
@@ -575,7 +878,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         aiDrawerOpen,
         setAiDrawerOpen,
         settingsModalOpen,
+        settingsInitialTab,
         setSettingsModalOpen,
+        openSettings,
         pendingAiAsk,
         clearPendingAiAsk,
         askAi,
@@ -588,6 +893,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         loginAsGuest,
         switchAccount,
         logout,
+        updateProfile,
+        changePassword,
         updateDisplayName,
         rateQuestion,
         markStudied,

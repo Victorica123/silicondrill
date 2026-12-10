@@ -9,6 +9,58 @@ import type {
 const ACCOUNTS_KEY = 'silicondrill_accounts_v1';
 const ACTIVE_USER_KEY = 'silicondrill_active_user_v1';
 const workspaceKey = (userId: string) => `silicondrill_ws_${userId}_v1`;
+const aiKeyStorageKey = (userId: string) => `silicondrill_aikey_${userId}_v1`;
+
+export function loadLocalAiKey(userId: string): string {
+  try {
+    return localStorage.getItem(aiKeyStorageKey(userId)) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveLocalAiKey(userId: string, apiKey: string): void {
+  try {
+    if (apiKey) {
+      localStorage.setItem(aiKeyStorageKey(userId), apiKey);
+    } else {
+      localStorage.removeItem(aiKeyStorageKey(userId));
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function normalizeWorkspace(
+  incoming: Partial<UserWorkspaceData> | null | undefined,
+  localApiKey = ''
+): UserWorkspaceData {
+  const base = defaultWorkspace();
+  if (!incoming || typeof incoming !== 'object') {
+    return {
+      ...base,
+      aiConfig: { ...base.aiConfig, apiKey: localApiKey },
+    };
+  }
+  return {
+    ...base,
+    ...incoming,
+    progress: incoming.progress && typeof incoming.progress === 'object' ? incoming.progress : {},
+    dailyLogs: incoming.dailyLogs && typeof incoming.dailyLogs === 'object' ? incoming.dailyLogs : {},
+    annotations:
+      incoming.annotations && typeof incoming.annotations === 'object' ? incoming.annotations : {},
+    aiChats: incoming.aiChats && typeof incoming.aiChats === 'object' ? incoming.aiChats : {},
+    aiConfig: {
+      ...base.aiConfig,
+      ...(incoming.aiConfig || {}),
+      apiKey: localApiKey || incoming.aiConfig?.apiKey || '',
+    },
+    settings: {
+      ...base.settings,
+      ...(incoming.settings || {}),
+    },
+  };
+}
 
 export function todayStr(offsetDays = 0): string {
   const d = new Date();

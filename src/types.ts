@@ -35,11 +35,18 @@ export interface UserAccount {
   id: string;
   username: string;
   displayName: string;
-  passwordHash: string;
+  targetRole?: string;
+  bio?: string;
+  passwordHash?: string;
   isGuest?: boolean;
+  isCloud?: boolean;
   avatarColor: string;
   createdAt: string;
+  updatedAt?: string;
+  lastLoginAt?: string;
 }
+
+export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'error' | 'local';
 
 export type MasteryStatus = 'new' | 'learning' | 'mastered';
 
